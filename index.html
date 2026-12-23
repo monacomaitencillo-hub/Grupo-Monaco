@@ -1472,6 +1472,73 @@
   </div>
 </div>
 
+<!-- ── HORARIOS MODULE ── -->
+<div id="horarios-module" style="display:none;flex-direction:column;min-height:100vh;background:#f4f6f9">
+  <div style="background:#0f4c75;padding:16px 28px;display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+    <button onclick="goTo('hub')" style="background:rgba(255,255,255,.15);border:none;color:#fff;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px">← Hub</button>
+    <div style="font-size:20px;font-weight:800;color:#fff">🗓️ Horarios del personal</div>
+  </div>
+  <div style="padding:20px 24px;width:100%;box-sizing:border-box">
+    <div id="rrhh-hor-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px"></div>
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+      <select id="rrhh-hor-mes" onchange="rrhhHorFillSemanas();rrhhHorLoad()" class="hor-ctl"></select>
+      <button onclick="rrhhHorMover(-1)" title="Semana anterior" class="hor-ctl" style="cursor:pointer">◀</button>
+      <select id="rrhh-hor-semana" onchange="rrhhHorLoad()" class="hor-ctl" style="min-width:230px;font-weight:700"></select>
+      <button onclick="rrhhHorMover(1)" title="Semana siguiente" class="hor-ctl" style="cursor:pointer">▶</button>
+      <button onclick="rrhhHorCopiar()" class="hor-ctl" style="cursor:pointer;font-weight:600;color:#0f4c75">⧉ Copiar semana anterior</button>
+      <div id="rrhh-hor-msg" style="font-size:12px;color:#6b7280;margin-left:auto"></div>
+    </div>
+    <div style="font-size:12px;color:#6b7280;margin-bottom:14px">Toca un día para poner entrada y salida, o marcarlo libre. El local se elige solo si el trabajador tiene más de uno en su ficha.</div>
+    <div id="rrhh-hor-grid"></div>
+  </div>
+  <!-- Modal horario -->
+  <div id="rrhh-hor-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9100;align-items:center;justify-content:center">
+    <div style="background:#fff;border-radius:16px;padding:24px;width:360px;max-width:92vw;position:relative">
+      <button onclick="rrhhHorCerrar()" style="position:absolute;top:12px;right:14px;background:none;border:none;font-size:22px;cursor:pointer;color:#9ca3af">×</button>
+      <div id="rrhh-hor-modal-title" style="font-size:16px;font-weight:800;color:#0f4c75;margin-bottom:4px"></div>
+      <div id="rrhh-hor-modal-sub" style="font-size:12px;color:#6b7280;margin-bottom:16px"></div>
+      <div id="rrhh-hor-mlocal-row">
+        <label class="hor-lbl">Local</label>
+        <select id="rrhh-hor-mlocal" class="hor-in" style="margin-bottom:12px"></select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:8px">
+        <div><label class="hor-lbl">Entrada</label><select id="rrhh-hor-entrada" onchange="rrhhHorHorasPreview()" class="hor-in"></select></div>
+        <div><label class="hor-lbl">Salida</label><select id="rrhh-hor-salida" onchange="rrhhHorHorasPreview()" class="hor-in"></select></div>
+      </div>
+      <label class="hor-lbl">Colación</label>
+      <select id="rrhh-hor-colacion" onchange="rrhhHorHorasPreview()" class="hor-in" style="margin-bottom:8px">
+        <option value="0">Sin colación</option><option value="0.5">30 minutos</option><option value="1">1 hora</option><option value="1.5">1,5 horas</option><option value="2">2 horas</option><option value="2.5">2,5 horas</option><option value="3">3 horas</option><option value="3.5">3,5 horas</option><option value="4">4 horas</option>
+      </select>
+      <div id="rrhh-hor-preview" style="font-size:12px;color:#374151;margin-bottom:16px;min-height:16px"></div>
+      <button onclick="rrhhHorGuardar()" style="width:100%;padding:10px;background:#0f4c75;color:#fff;border:none;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer;margin-bottom:8px">Guardar</button>
+      <div style="display:flex;gap:8px">
+        <button onclick="rrhhHorGuardar('libre')" style="flex:1;padding:9px;background:#f3f4f6;color:#374151;border:none;border-radius:8px;font-size:13px;cursor:pointer">Día libre</button>
+        <button onclick="rrhhHorGuardar('borrar')" style="flex:1;padding:9px;background:#fff;color:#dc2626;border:1px solid #fee2e2;border-radius:8px;font-size:13px;cursor:pointer">Borrar</button>
+      </div>
+      <div id="rrhh-hor-modal-msg" style="text-align:center;font-size:12px;margin-top:8px;min-height:16px"></div>
+    </div>
+  </div>
+  <style>
+    .hor-ctl{padding:8px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:13px;background:#fff}
+    .hor-tab{padding:8px 16px;border:2px solid;border-radius:99px;background:#fff;font-size:13px;font-weight:700;cursor:pointer}
+    .hor-lbl{font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px}
+    .hor-in{width:100%;padding:9px 10px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;background:#fff}
+    .hor-card{background:#fff;border:1px solid #e5e7eb;border-radius:14px;overflow:auto;margin-bottom:18px}
+    .hor-card h4{margin:0;padding:10px 14px;font-size:13px;font-weight:800;color:#111827;background:#f9fafb;border-bottom:1px solid #e5e7eb;position:sticky;left:0}
+    .hor-t{border-collapse:collapse;width:100%;min-width:1080px;table-layout:fixed}
+    .hor-t th{padding:7px 6px;font-size:10px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid #e5e7eb;text-align:center!important;white-space:nowrap}
+    .hor-t th:first-child{text-align:left!important}
+    .hor-t td,.hor-t th{border-color:#e5e7eb!important}
+    .hor-t td{padding:4px 5px;border-bottom:1px solid #f3f4f6;vertical-align:middle}
+    .hor-t td.hor-nom{position:sticky;left:0;background:#fff;z-index:1;min-width:170px;padding-left:14px}
+    .hor-pill{display:block;width:100%;border:1px solid transparent;border-radius:99px;padding:6px 4px;font-size:12px;font-weight:700;color:#fff;text-align:center;white-space:nowrap;cursor:pointer}
+    .hor-pill.vacio{background:#fff;color:#9ca3af;border:1px dashed #d1d5db}
+    .hor-pill.vacio:hover{border-color:#0f4c75;color:#0f4c75}
+    .hor-pill.libre{background:#e5e7eb;color:#6b7280}
+    .hor-sub{font-size:11px;color:#6b7280;text-align:center;margin-top:2px}
+  </style>
+</div>
+
 <!-- ── RRHH MODULE ── -->
 <div id="rrhh-module" style="display:none;flex-direction:column;min-height:100vh;background:#f4f6f9">
   <!-- Header -->
@@ -1608,8 +1675,8 @@
             <input id="rf-nombre" required style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;box-sizing:border-box">
           </div>
           <div>
-            <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">RUT *</label>
-            <input id="rf-rut" required placeholder="12.345.678-9" style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;box-sizing:border-box">
+            <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">RUT</label>
+            <input id="rf-rut" placeholder="12.345.678-9" style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;box-sizing:border-box">
           </div>
           <div>
             <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Fecha nacimiento</label>
@@ -1648,9 +1715,13 @@
 
           <div>
             <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Local *</label>
-            <select id="rf-local" required style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;background:#fff">
+            <select id="rf-local" required onchange="rrhhLocalesExtra()" style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;background:#fff">
               <option value="">— Seleccionar —</option>
             </select>
+          </div>
+          <div>
+            <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">También trabaja en (opcional)</label>
+            <div id="rf-locales-extra" style="display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#374151"></div>
           </div>
           <div>
             <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Cargo *</label>
@@ -1662,8 +1733,8 @@
             </datalist>
           </div>
           <div>
-            <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Sueldo base ($) *</label>
-            <input id="rf-sueldo" type="number" required min="0" style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;box-sizing:border-box">
+            <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Sueldo base ($)</label>
+            <input id="rf-sueldo" type="number" min="0" style="width:100%;padding:9px 12px;border:1px solid #dee2e6;border-radius:8px;font-size:14px;box-sizing:border-box">
           </div>
           <div>
             <label style="font-size:11px;font-weight:600;color:#6b7280;text-transform:uppercase;display:block;margin-bottom:4px">Jornada</label>
@@ -2251,7 +2322,7 @@ async function doLogout() {
   document.getElementById('login-screen').style.display = 'flex';
 }
 
-const ALL_MODULES_EL = ['hub','dashboard','inventario','registro-inv-module','add-stock-module','cierres-module','pdf-upload-module','pdf-view-module','usuarios-module','locales-module','pedidos-module','reuniones-module','gdd-module','margenes-module','orden-compra-module','eerr-module','eerr-config-module','goku-module','ctrl-ing-module','vegeta-module','flujo-module','rrhh-module'];
+const ALL_MODULES_EL = ['hub','dashboard','inventario','registro-inv-module','add-stock-module','cierres-module','pdf-upload-module','pdf-view-module','usuarios-module','locales-module','pedidos-module','reuniones-module','gdd-module','margenes-module','orden-compra-module','eerr-module','eerr-config-module','goku-module','ctrl-ing-module','vegeta-module','flujo-module','rrhh-module','horarios-module'];
 function hideAll() { ALL_MODULES_EL.forEach(id => { const el = document.getElementById(id); if(el) el.style.display = 'none'; }); }
 // Note: hideAll() does NOT hide #admin-wrapper — goToHub() handles that separately
 
@@ -2272,7 +2343,7 @@ function goTo(module) {
     'pdf-upload': 'Añadir PDF', 'pdf-view': 'Ver Manual', usuarios: 'Usuarios', reuniones: 'Reuniones',
     gdd: 'Guías de Despacho', margenes: 'Márgenes', 'orden-compra': 'Pedidos', eerr: 'EERR', 'eerr-config': 'Config EERR',
     goku: 'GOKU', 'ctrl-ing': 'Control Ing. vs Inventario', vegeta: 'Control Ingredientes vs Inventario', flujo: 'Flujo de Caja Proyectado',
-    rrhh: 'RRHH'
+    rrhh: 'RRHH', horarios: 'Horarios'
   };
   const titleEl = document.getElementById('admin-topbar-title');
   if (titleEl) titleEl.textContent = moduleNames[module] || module;
@@ -2376,6 +2447,9 @@ function goTo(module) {
   } else if (module === 'rrhh') {
     document.getElementById('rrhh-module').style.display = 'flex';
     rrhhInit();
+  } else if (module === 'horarios') {
+    document.getElementById('horarios-module').style.display = 'flex';
+    rrhhHorInit();
   }
 }
 
@@ -5444,6 +5518,7 @@ async function renderAdminUsuarios() {
             <label><input type="checkbox" class="nu-module" value="cierres"> Cierres de caja</label>
             <label><input type="checkbox" class="nu-module" value="pedidos"> Pedidos Helados</label>
             <label><input type="checkbox" class="nu-module" value="reuniones"> Reuniones</label>
+            <label><input type="checkbox" class="nu-module" value="horarios"> Horarios</label>
             <label><input type="checkbox" class="nu-module" value="gdd"> Guías de Despacho</label>
             <label><input type="checkbox" class="nu-module" value="margenes"> Márgenes</label>
             <label><input type="checkbox" class="nu-module" value="pdf-view"> Ver Manual</label>
@@ -5553,6 +5628,7 @@ async function editPermisos(uid, name) {
           <label><input type="checkbox" class="ep-module" value="cierres"       ${currentMods.includes('cierres')?'checked':''}> Cierres de caja</label>
           <label><input type="checkbox" class="ep-module" value="pedidos"       ${currentMods.includes('pedidos')?'checked':''}> Pedidos</label>
           <label><input type="checkbox" class="ep-module" value="reuniones"     ${currentMods.includes('reuniones')?'checked':''}> Reuniones</label>
+          <label><input type="checkbox" class="ep-module" value="horarios"      ${currentMods.includes('horarios')?'checked':''}> Horarios</label>
           <label><input type="checkbox" class="ep-module" value="gdd"           ${currentMods.includes('gdd')?'checked':''}> Guías de Despacho</label>
           <label><input type="checkbox" class="ep-module" value="margenes"      ${currentMods.includes('margenes')?'checked':''}> Márgenes</label>
           <label><input type="checkbox" class="ep-module" value="pdf-view"      ${currentMods.includes('pdf-view')?'checked':''}> Ver Manual</label>
@@ -5614,7 +5690,7 @@ function renderUsuariosPage() {
   const MODULE_NAMES = {
     ventas: 'Ventas', stock: 'Añadir stock', inventario: 'Ingredientes',
     'registro-inv': 'Registro de Inventarios',
-    cierres: 'Cierres de caja', pedidos: 'Pedidos Helados', 'pdf-view': 'Ver Manual', reuniones: 'Reuniones', usuarios: 'Usuarios'
+    cierres: 'Cierres de caja', pedidos: 'Pedidos Helados', 'pdf-view': 'Ver Manual', reuniones: 'Reuniones', usuarios: 'Usuarios', horarios: 'Horarios'
   };
   const roleLabel = r => r === 'superadmin' ? 'Superadmin' : r === 'admin' ? 'Admin' : 'Usuario';
   const roleClass = r => r === 'superadmin' ? 'role-superadmin' : r === 'admin' ? 'role-admin' : 'role-user';
@@ -5705,6 +5781,7 @@ async function usuariosShowForm() {
             <label><input type="checkbox" class="nu-module" value="cierres"> Cierres de caja</label>
             <label><input type="checkbox" class="nu-module" value="pedidos"> Pedidos Helados</label>
             <label><input type="checkbox" class="nu-module" value="reuniones"> Reuniones</label>
+            <label><input type="checkbox" class="nu-module" value="horarios"> Horarios</label>
             <label><input type="checkbox" class="nu-module" value="gdd"> Guías de Despacho</label>
             <label><input type="checkbox" class="nu-module" value="margenes"> Márgenes</label>
             <label><input type="checkbox" class="nu-module" value="pdf-view"> Ver Manual</label>
@@ -5786,6 +5863,7 @@ async function usuariosEditUser(uid, name) {
           <label><input type="checkbox" class="ep-module" value="cierres"       ${currentMods.includes('cierres')?'checked':''}> Cierres de caja</label>
           <label><input type="checkbox" class="ep-module" value="pedidos"       ${currentMods.includes('pedidos')?'checked':''}> Pedidos</label>
           <label><input type="checkbox" class="ep-module" value="reuniones"     ${currentMods.includes('reuniones')?'checked':''}> Reuniones</label>
+          <label><input type="checkbox" class="ep-module" value="horarios"      ${currentMods.includes('horarios')?'checked':''}> Horarios</label>
           <label><input type="checkbox" class="ep-module" value="gdd"           ${currentMods.includes('gdd')?'checked':''}> Guías de Despacho</label>
           <label><input type="checkbox" class="ep-module" value="margenes"      ${currentMods.includes('margenes')?'checked':''}> Márgenes</label>
           <label><input type="checkbox" class="ep-module" value="pdf-view"      ${currentMods.includes('pdf-view')?'checked':''}> Ver Manual</label>
@@ -6093,7 +6171,8 @@ function renderAdminSidebar() {
     {
       label: 'RRHH', icon: 'fas fa-user-tie',
       items: [
-        { id: 'rrhh',         icon: 'fas fa-user-tie',      name: 'RRHH',                   adminOnly: false },
+        { id: 'rrhh',         icon: 'fas fa-user-tie',      name: 'RRHH',                   adminOnly: true  },
+        { id: 'horarios',     icon: 'fas fa-calendar-alt',  name: 'Horarios',               adminOnly: false },
       ]
     },
     {
@@ -6242,7 +6321,8 @@ function renderSidebar() {
       { id: 'orden-compra', icon: '🛍️', name: 'Pedidos de Compra',      bg: 'linear-gradient(135deg,#0f766e,#14b8a6)', adminOnly: false },
     ]},
     { label: 'RRHH', items: [
-      { id: 'rrhh',         icon: '👷', name: 'RRHH',                   bg: 'linear-gradient(135deg,#0f4c75,#1b6ca8)', adminOnly: false },
+      { id: 'rrhh',         icon: '👷', name: 'RRHH',                   bg: 'linear-gradient(135deg,#0f4c75,#1b6ca8)', adminOnly: true  },
+      { id: 'horarios',     icon: '🗓️', name: 'Horarios',               bg: 'linear-gradient(135deg,#0e7490,#22b8cf)', adminOnly: false },
     ]},
     { label: 'Administración', items: [
       { id: 'locales',      icon: '🏪', name: 'Locales',                bg: 'linear-gradient(135deg,#374151,#6b7280)', adminOnly: true  },
@@ -6293,7 +6373,8 @@ function renderHub() {
     { id: 'margenes',      icon: '📐', name: 'Márgenes',                      bg: 'linear-gradient(135deg,#7c3aed,#a855f7)', adminOnly: false },
     { id: 'orden-compra',  icon: '🛍️', name: 'Pedidos',                       bg: 'linear-gradient(135deg,#0f766e,#14b8a6)', adminOnly: false },
     { id: 'eerr',          icon: '📊', name: 'EERR',                          bg: 'linear-gradient(135deg,#1d4ed8,#3b82f6)', adminOnly: false },
-    { id: 'rrhh',          icon: '👷', name: 'RRHH',                          bg: 'linear-gradient(135deg,#0f4c75,#1b6ca8)', adminOnly: false },
+    { id: 'rrhh',          icon: '👷', name: 'RRHH',                          bg: 'linear-gradient(135deg,#0f4c75,#1b6ca8)', adminOnly: true  },
+    { id: 'horarios',      icon: '🗓️', name: 'Horarios',                      bg: 'linear-gradient(135deg,#0e7490,#22b8cf)', adminOnly: false },
     { id: 'usuarios',      icon: '👥', name: 'Usuarios',                      bg: 'linear-gradient(135deg,#c95e6b,#e07585)', adminOnly: true  },
   ];
   const visible = allModules.filter(m => {
@@ -14842,12 +14923,12 @@ async function rrhhLoadEmployees() {
 }
 
 function rrhhSwitchTab(tab) {
-  document.getElementById('rrhh-tab-trabajadores').style.display  = tab === 'trabajadores'  ? 'block' : 'none';
-  document.getElementById('rrhh-tab-liquidaciones').style.display = tab === 'liquidaciones' ? 'block' : 'none';
-  document.getElementById('rrhh-tab-trab-btn').style.background = tab === 'trabajadores' ? '#fff' : 'rgba(255,255,255,.2)';
-  document.getElementById('rrhh-tab-trab-btn').style.color = tab === 'trabajadores' ? '#0f4c75' : '#fff';
-  document.getElementById('rrhh-tab-liq-btn').style.background = tab === 'liquidaciones' ? '#fff' : 'rgba(255,255,255,.2)';
-  document.getElementById('rrhh-tab-liq-btn').style.color = tab === 'liquidaciones' ? '#0f4c75' : '#fff';
+  const tabs = { trabajadores: 'rrhh-tab-trab-btn', liquidaciones: 'rrhh-tab-liq-btn' };
+  Object.entries(tabs).forEach(([t, btn]) => {
+    document.getElementById('rrhh-tab-' + t).style.display = tab === t ? 'block' : 'none';
+    document.getElementById(btn).style.background = tab === t ? '#fff' : 'rgba(255,255,255,.2)';
+    document.getElementById(btn).style.color = tab === t ? '#0f4c75' : '#fff';
+  });
 }
 
 function rrhhAvatarColor(name) {
@@ -14863,7 +14944,7 @@ function rrhhRenderTrabajadores() {
   const fmt = n => '$' + Math.round(n||0).toLocaleString('es-CL');
 
   let emps = [...rrhhEmployees];
-  if (localFilter)  emps = emps.filter(e => e.restaurantId === localFilter);
+  if (localFilter)  emps = emps.filter(e => e.restaurantId === localFilter || (e.localesExtra || []).includes(localFilter));
   if (statusFilter === 'activo')   emps = emps.filter(e => e.activo !== false);
   if (statusFilter === 'inactivo') emps = emps.filter(e => e.activo === false);
   if (search) emps = emps.filter(e =>
@@ -14913,6 +14994,7 @@ function rrhhRenderTrabajadores() {
         <td style="padding:12px 16px">
           <div style="font-size:13px;color:#374151;font-weight:500">${e.cargo||'—'}</div>
           <div style="font-size:11px;color:#9ca3af">${e.jornada||''}</div>
+          ${(e.localesExtra||[]).length ? `<div style="font-size:11px;color:#0f4c75">También en ${e.localesExtra.map(id => restaurants.find(r => r.id === id)?.name).filter(Boolean).join(', ')}</div>` : ''}
         </td>
         <td style="padding:12px 16px">
           <div style="font-size:13px;font-weight:700;color:#0f4c75">${fmt(e.sueldoBase)}</div>
@@ -14980,6 +15062,7 @@ function rrhhOpenModal(id = null) {
     document.getElementById('rf-sexo').value       = e.sexo || 'Mujer';
     document.getElementById('rf-ecivil').value     = e.estadoCivil || 'Soltero/a';
     document.getElementById('rf-local').value      = e.restaurantId || '';
+    rrhhLocalesExtra(e.localesExtra || []);
     document.getElementById('rf-cargo').value      = e.cargo || '';
     document.getElementById('rf-sueldo').value     = e.sueldoBase || 0;
     document.getElementById('rf-jornada').value    = e.jornada || 'Completo';
@@ -14999,6 +15082,7 @@ function rrhhOpenModal(id = null) {
   } else {
     title.textContent = 'Agregar trabajador';
     document.getElementById('rrhh-form').reset();
+    rrhhLocalesExtra([]);
     document.getElementById('rf-fecterm-row').style.display = 'none';
     document.getElementById('rf-isapre-row').style.display  = 'none';
     document.getElementById('rf-activo').checked = true;
@@ -15007,6 +15091,14 @@ function rrhhOpenModal(id = null) {
   modal.style.display = 'block';
   document.body.style.overflow = 'hidden';
 }
+
+// Casillas de locales adicionales (todos menos el principal). Sin argumento conserva lo marcado.
+function rrhhLocalesExtra(marcados) {
+  const sel = marcados || rrhhLocalesExtraMarcados(), principal = document.getElementById('rf-local').value;
+  document.getElementById('rf-locales-extra').innerHTML = restaurants.filter(r => r.id !== principal).map(r =>
+    `<label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:400;cursor:pointer"><input type="checkbox" value="${r.id}" ${sel.includes(r.id) ? 'checked' : ''}> ${r.name}</label>`).join('');
+}
+function rrhhLocalesExtraMarcados() { return [...document.querySelectorAll('#rf-locales-extra input:checked')].map(i => i.value); }
 
 function rrhhCloseModal() {
   document.getElementById('rrhh-modal').style.display = 'none';
@@ -15027,6 +15119,7 @@ async function rrhhSaveEmployee(ev) {
     sexo:               document.getElementById('rf-sexo').value,
     estadoCivil:        document.getElementById('rf-ecivil').value,
     restaurantId:       document.getElementById('rf-local').value,
+    localesExtra:       rrhhLocalesExtraMarcados(),
     cargo:              document.getElementById('rf-cargo').value.trim(),
     sueldoBase:         Number(document.getElementById('rf-sueldo').value),
     jornada:            document.getElementById('rf-jornada').value,
@@ -15065,6 +15158,282 @@ async function rrhhDelete(id) {
     await rrhhLoadEmployees();
     rrhhRenderTrabajadores();
   } catch(e) { alert('Error: ' + e.message); }
+}
+
+// ── Horarios (turnos por semana) ──────────────────────────────
+const RRHH_HOR_SLOTS = (() => {
+  const s = [], f = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+  for (let m = 11 * 60 + 30; m <= 23 * 60 + 30; m += 30) s.push(f(m));
+  for (let m = 0; m <= 120; m += 30) s.push(f(m));
+  return s;
+})();
+const RRHH_HOR_DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const RRHH_HOR_MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const RRHH_HOR_COLORES = ['#1d4ed8', '#15803d', '#7c3aed', '#c2410c', '#0e7490', '#be185d', '#4d7c0f', '#b45309'];
+const RRHH_HOR_AREAS = [
+  { label: 'Garzones y runners', re: /garz|camarer|runner|meser/i },
+  { label: 'Cocina', re: /cocin|chef|cocina/i },
+  { label: 'Sala producción', re: /producci/i },
+  { label: 'Barra', re: /barman|bartender|barra/i },
+  { label: 'Coperos', re: /cop+ero|lavaloza/i },
+  { label: 'Jefes y administración', re: /jefe|encargad|administra/i },
+  { label: 'Otros', re: /.*/ },
+];
+let rrhhHor = { semana: null, turnos: {}, jornadas: {}, sel: null, iniciado: false, personal: [], locales: [], local: null };
+
+async function rrhhHorLoadPersonal() {
+  try {
+    const res = await apiFetch('/api/rrhh/horarios-personal');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error del servidor');
+    rrhhHor.personal = data.personal || []; rrhhHor.locales = data.locales || [];
+  } catch (e) { rrhhHor.personal = []; rrhhHor.locales = []; const m = document.getElementById('rrhh-hor-msg'); if (m) m.innerHTML = `<span style="color:#dc3545">${rrhhHorEsc(e.message)}</span>`; }
+}
+function rrhhHorIso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function rrhhHorParse(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d, 12); }
+function rrhhHorAdd(iso, n) { const d = rrhhHorParse(iso); d.setDate(d.getDate() + n); return rrhhHorIso(d); }
+function rrhhHorLunes(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return rrhhHorIso(x); }
+function rrhhHorCorta(iso) { const d = rrhhHorParse(iso); return d.getDate() + ' ' + RRHH_HOR_MESES[d.getMonth()].slice(0, 3); }
+// Horas trabajadas de un turno, descontando la colación
+function rrhhHorHoras(t) {
+  if (!t || t.libre || !t.entrada || !t.salida) return 0;
+  const min = h => { const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+  let d = min(t.salida) - min(t.entrada); if (d <= 0) d += 1440;
+  return Math.max(0, d / 60 - (t.colacion || 0));
+}
+function rrhhHorFmtH(h) { return (Math.round(h * 10) / 10).toString().replace('.', ',') + ' h'; }
+function rrhhHorEsc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function rrhhHorLocalNombre(id) { const r = rrhhHor.locales.find(x => x.id === id); if (!r) return 'Otro local'; if (/sports/i.test(r.name)) return 'Mónaco'; return r.name.replace(/^m[oó]naco\s+/i, '').trim() || r.name; }
+function rrhhHorLocalColor(id) { const r = rrhhHor.locales.find(x => x.id === id); return r ? RRHH_HOR_COLORES[r.color % RRHH_HOR_COLORES.length] : '#6b7280'; }
+function rrhhHorArea(cargo) { return RRHH_HOR_AREAS.find(a => a.re.test(cargo || '')).label; }
+
+function rrhhHorSemanasDelMes(y, m) {
+  const out = []; let lunes = rrhhHorLunes(new Date(y, m, 1)); const fin = rrhhHorIso(new Date(y, m + 1, 0));
+  while (lunes <= fin) { out.push(lunes); lunes = rrhhHorAdd(lunes, 7); }
+  return out;
+}
+
+async function rrhhHorInit() {
+  const mesSel = document.getElementById('rrhh-hor-mes');
+  if (mesSel && !mesSel.options.length) {
+    const hoy = new Date(); const opts = [];
+    for (let i = -1; i <= 3; i++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() + i, 1); opts.push(`${d.getFullYear()}-${d.getMonth()}`); }
+    if (!opts.includes('2027-0')) opts.push('2027-0'); if (!opts.includes('2027-1')) opts.push('2027-1');
+    opts.sort((a, b) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return ya - yb || ma - mb; });
+    mesSel.innerHTML = opts.map(o => { const [y, m] = o.split('-').map(Number); return `<option value="${o}">${RRHH_HOR_MESES[m][0].toUpperCase() + RRHH_HOR_MESES[m].slice(1)} ${y}</option>`; }).join('');
+    mesSel.value = (hoy < new Date(2027, 0, 1)) ? '2027-0' : `${hoy.getFullYear()}-${hoy.getMonth()}`;
+  }
+  if (!rrhhHor.iniciado) { rrhhHor.iniciado = true; rrhhHorFillSemanas(); }
+  const ent = document.getElementById('rrhh-hor-entrada'), sal = document.getElementById('rrhh-hor-salida');
+  if (ent && !ent.options.length) {
+    ent.innerHTML = '<option value="">— sin hora —</option>' + RRHH_HOR_SLOTS.map(s => `<option>${s}</option>`).join('');
+    sal.innerHTML = '<option value="">— sin hora —</option>' + RRHH_HOR_SLOTS.map(s => `<option>${s}</option>`).join('');
+  }
+  await rrhhHorLoadPersonal();
+  // Se trabaja un local a la vez; parte en el primero que tenga trabajadores
+  if (!rrhhHor.locales.some(r => r.id === rrhhHor.local)) {
+    rrhhHor.local = (rrhhHor.locales.find(r => rrhhHor.personal.some(p => p.locales.includes(r.id))) || rrhhHor.locales[0])?.id || null;
+  }
+  rrhhHorTabs();
+  rrhhHorLoad();
+}
+
+function rrhhHorTabs() {
+  document.getElementById('rrhh-hor-tabs').innerHTML = rrhhHor.locales.map(r => {
+    const on = r.id === rrhhHor.local, color = rrhhHorLocalColor(r.id);
+    const n = rrhhHor.personal.filter(p => p.locales.includes(r.id)).length;
+    return `<button class="hor-tab" onclick="rrhhHorElegirLocal('${r.id}')" style="border-color:${color};${on ? `background:${color};color:#fff` : `color:${color}`}">${rrhhHorEsc(r.name)} <span style="opacity:.75;font-weight:500">${n}</span></button>`;
+  }).join('');
+}
+function rrhhHorElegirLocal(id) { rrhhHor.local = id; rrhhHorTabs(); rrhhHorRender(); }
+
+function rrhhHorFillSemanas(lunesPreferido) {
+  const [y, m] = document.getElementById('rrhh-hor-mes').value.split('-').map(Number);
+  const semanas = rrhhHorSemanasDelMes(y, m);
+  const sel = document.getElementById('rrhh-hor-semana');
+  sel.innerHTML = semanas.map((l, i) => `<option value="${l}">Semana ${i + 1} · ${rrhhHorCorta(l)} – ${rrhhHorCorta(rrhhHorAdd(l, 6))}</option>`).join('');
+  const hoyLunes = rrhhHorLunes(new Date());
+  sel.value = semanas.includes(lunesPreferido) ? lunesPreferido : (semanas.includes(hoyLunes) ? hoyLunes : semanas[0]);
+}
+
+function rrhhHorMover(n) {
+  const sel = document.getElementById('rrhh-hor-semana');
+  const nueva = rrhhHorAdd(sel.value, 7 * n);
+  if ([...sel.options].some(o => o.value === nueva)) { sel.value = nueva; return rrhhHorLoad(); }
+  const d = rrhhHorParse(n > 0 ? rrhhHorAdd(nueva, 6) : nueva);
+  const key = `${d.getFullYear()}-${d.getMonth()}`;
+  const mesSel = document.getElementById('rrhh-hor-mes');
+  if (![...mesSel.options].some(o => o.value === key)) {
+    mesSel.insertAdjacentHTML(n > 0 ? 'beforeend' : 'afterbegin', `<option value="${key}">${RRHH_HOR_MESES[d.getMonth()][0].toUpperCase() + RRHH_HOR_MESES[d.getMonth()].slice(1)} ${d.getFullYear()}</option>`);
+  }
+  mesSel.value = key; rrhhHorFillSemanas(nueva); rrhhHorLoad();
+}
+
+async function rrhhHorLoad() {
+  const semana = document.getElementById('rrhh-hor-semana')?.value;
+  if (!semana) return;
+  const msg = document.getElementById('rrhh-hor-msg');
+  msg.textContent = 'Cargando…';
+  try {
+    const res = await apiFetch('/api/rrhh/horarios/' + semana);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error del servidor');
+    rrhhHor.semana = semana; rrhhHor.turnos = data.turnos || {}; rrhhHor.jornadas = data.jornadas || {};
+    msg.textContent = '';
+  } catch (e) {
+    rrhhHor.semana = semana; rrhhHor.turnos = {}; rrhhHor.jornadas = {};
+    msg.innerHTML = `<span style="color:#dc3545">${rrhhHorEsc(e.message)}</span>`;
+  }
+  rrhhHorRender();
+}
+
+function rrhhHorCelda(e, f) {
+  const t = (rrhhHor.turnos[e.id] || {})[f];
+  const hora = t && t.entrada ? `${t.entrada}–${t.salida}` : '';
+  const colacion = hora && t.colacion ? `Colación ${t.colacion === 0.5 ? '30 min' : rrhhHorFmtH(t.colacion)}` : '';
+  const boton = (cls, estilo, txt) => `<button class="hor-pill ${cls}" style="${estilo}" onclick="rrhhHorAbrir('${e.id}','${f}')">${txt}</button>`;
+  if (!t) return `<td>${boton('vacio', '', '+')}</td>`;
+  if (t.libre) return `<td>${boton('libre', '', 'Libre')}</td>`;
+  if (!rrhhHor.locales.some(r => r.id === t.restaurantId)) {
+    return `<td title="Este día tiene turno en un local al que no tienes acceso"><div class="hor-pill" style="background:#6b7280;cursor:default">${hora || 'Trabaja'}</div><div class="hor-sub">Otro local</div></td>`;
+  }
+  // El nombre del local solo hace falta si puede trabajar en más de uno
+  const local = e.variosLocales || t.restaurantId !== rrhhHor.local ? rrhhHorEsc(rrhhHorLocalNombre(t.restaurantId)) : '';
+  const sub = [local, colacion].filter(Boolean).map(x => `<div class="hor-sub">${x}</div>`).join('');
+  return `<td>${boton('', `background:${rrhhHorLocalColor(t.restaurantId)}`, hora || 'Sin hora')}${sub}</td>`;
+}
+
+function rrhhHorRender() {
+  const grid = document.getElementById('rrhh-hor-grid');
+  if (!grid || !rrhhHor.semana) return;
+  const dias = Array.from({ length: 7 }, (_, i) => rrhhHorAdd(rrhhHor.semana, i));
+  const emps = rrhhHor.personal.filter(e => e.locales.includes(rrhhHor.local));
+  if (!emps.length) {
+    grid.innerHTML = `<div class="hor-card" style="color:#9ca3af;font-size:13px;padding:32px;text-align:center">${rrhhHor.local ? 'Este local no tiene trabajadores activos. Se agregan en RRHH → Trabajadores.' : 'No tienes locales asignados. Pide que te los marquen en Usuarios.'}</div>`;
+    return;
+  }
+  const head = `<tr><th style="text-align:left;padding-left:14px">Nombre</th>${dias.map((f, i) => `<th>${RRHH_HOR_DIAS[i]}<br><span style="color:#374151;text-transform:none;font-size:11px">${rrhhHorCorta(f)}</span></th>`).join('')}<th>Días</th><th>Régimen</th><th>Horas</th></tr>`;
+  const porArea = {};
+  emps.forEach(e => { const a = rrhhHorArea(e.cargo); (porArea[a] = porArea[a] || []).push(e); });
+  const html = RRHH_HOR_AREAS.map(a => a.label).filter(a => porArea[a]).map(area => {
+    const lista = porArea[area].sort((x, y) => (x.nombre || '').localeCompare(y.nombre || '', 'es'));
+    const conteo = {}; // restaurantId -> [7]
+    const filas = lista.map(e => {
+      const t = rrhhHor.turnos[e.id] || {};
+      let horas = 0, trabajados = 0;
+      dias.forEach((f, i) => { const x = t[f]; if (x && !x.libre && x.restaurantId) { trabajados++; horas += rrhhHorHoras(x); (conteo[x.restaurantId] = conteo[x.restaurantId] || [0,0,0,0,0,0,0])[i]++; } });
+      const jor = rrhhHor.jornadas[e.id] || '';
+      const esperado = jor === '5x2' ? 5 : jor === '6x1' ? 6 : null;
+      const diasTxt = esperado !== null && trabajados !== esperado ? `<span style="color:#d97706" title="La jornada ${jor} debería tener ${esperado} días">${trabajados} ⚠</span>` : trabajados;
+      return `<tr>
+        <td class="hor-nom"><div style="font-size:13px;font-weight:700;color:#111827">${rrhhHorEsc(e.nombre)}</div><div style="font-size:11px;color:#6b7280">${rrhhHorEsc(e.cargo)}</div></td>
+        ${dias.map(f => rrhhHorCelda(e, f)).join('')}
+        <td style="text-align:center;font-weight:700;font-size:13px">${diasTxt}</td>
+        <td style="text-align:center"><select onchange="rrhhHorJornada('${e.id}',this.value)" style="padding:4px 6px;border:1px solid #dee2e6;border-radius:6px;font-size:12px;background:#fff">
+          <option value="" ${!jor ? 'selected' : ''}>—</option><option ${jor === '5x2' ? 'selected' : ''}>5x2</option><option ${jor === '6x1' ? 'selected' : ''}>6x1</option></select></td>
+        <td style="text-align:center;font-size:12px;color:#0f4c75;font-weight:700;white-space:nowrap">${horas ? rrhhHorFmtH(horas) : '—'}</td>
+      </tr>`;
+    }).join('');
+    const resumen = conteo[rrhhHor.local] ? [[rrhhHor.local, conteo[rrhhHor.local]]].map(([rid, arr]) => `<tr style="background:#f9fafb">
+        <td class="hor-nom" style="background:#f9fafb;font-size:11px;color:#374151"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${rrhhHorLocalColor(rid)};margin-right:6px"></span>Personas en ${rrhhHorEsc(rrhhHorLocalNombre(rid))}</td>
+        ${arr.map(n => `<td style="text-align:center;font-size:13px;font-weight:700;color:${n ? '#111827' : '#d1d5db'}">${n}</td>`).join('')}<td colspan="3"></td></tr>`).join('') : '';
+    return `<div class="hor-card"><h4>${rrhhHorEsc(area)} <span style="font-weight:500;color:#9ca3af">· ${lista.length}</span></h4><table class="hor-t"><colgroup><col style="width:210px">${'<col>'.repeat(7)}<col style="width:64px"><col style="width:84px"><col style="width:70px"></colgroup><thead>${head}</thead><tbody>${filas}${resumen}</tbody></table></div>`;
+  }).join('');
+  grid.innerHTML = html;
+}
+
+async function rrhhHorEnviar(empId, fecha, body) {
+  const semana = rrhhHor.semana;
+  const res = await apiFetch(`/api/rrhh/horarios/${semana}/turno`, { method: 'PUT', body: JSON.stringify({ empId, fecha, ...body }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Error del servidor');
+  if (semana !== rrhhHor.semana) return;
+  rrhhHor.turnos[empId] = rrhhHor.turnos[empId] || {};
+  if (body.borrar) delete rrhhHor.turnos[empId][fecha];
+  else if (body.libre) rrhhHor.turnos[empId][fecha] = { libre: true };
+  else { const t = { restaurantId: body.restaurantId }; if (body.entrada) { t.entrada = body.entrada; t.salida = body.salida; t.colacion = body.colacion || 0; } rrhhHor.turnos[empId][fecha] = t; }
+}
+
+function rrhhHorAbrir(empId, fecha) {
+  const e = rrhhHor.personal.find(x => x.id === empId); if (!e) return;
+  rrhhHor.sel = { empId, fecha };
+  const t = (rrhhHor.turnos[empId] || {})[fecha];
+  const d = rrhhHorParse(fecha);
+  document.getElementById('rrhh-hor-modal-title').textContent = e.nombre;
+  document.getElementById('rrhh-hor-modal-sub').textContent = `${RRHH_HOR_DIAS[(d.getDay() + 6) % 7]} ${rrhhHorCorta(fecha)}`;
+  // El local se elige solo si la ficha tiene más de uno
+  const mlocal = document.getElementById('rrhh-hor-mlocal');
+  mlocal.innerHTML = e.locales.map(id => `<option value="${id}">${rrhhHorEsc(rrhhHor.locales.find(r => r.id === id)?.name || '')}</option>`).join('');
+  mlocal.value = t && e.locales.includes(t.restaurantId) ? t.restaurantId : rrhhHor.local;
+  document.getElementById('rrhh-hor-mlocal-row').style.display = e.locales.length > 1 ? 'block' : 'none';
+  // Día vacío: propone la hora del último turno que ya tiene esa semana
+  const turnos = rrhhHor.turnos[empId] || {};
+  const base = t && !t.libre ? t : Object.keys(turnos).sort().map(k => turnos[k]).filter(x => x.entrada).pop() || { entrada: '12:00', salida: '20:00', colacion: 1 };
+  document.getElementById('rrhh-hor-entrada').value = base.entrada || '';
+  document.getElementById('rrhh-hor-salida').value = base.salida || '';
+  document.getElementById('rrhh-hor-colacion').value = String(base.entrada ? base.colacion || 0 : 1);
+  document.getElementById('rrhh-hor-modal-msg').textContent = '';
+  rrhhHorHorasPreview();
+  document.getElementById('rrhh-hor-modal').style.display = 'flex';
+}
+function rrhhHorCerrar() { document.getElementById('rrhh-hor-modal').style.display = 'none'; rrhhHor.sel = null; }
+function rrhhHorHorasPreview() {
+  const entrada = document.getElementById('rrhh-hor-entrada').value, salida = document.getElementById('rrhh-hor-salida').value;
+  const colacion = Number(document.getElementById('rrhh-hor-colacion').value);
+  const el = document.getElementById('rrhh-hor-preview');
+  if (!entrada && !salida) { el.textContent = 'Sin hora (solo el local)'; return; }
+  if (!entrada || !salida) { el.innerHTML = '<span style="color:#dc3545">Pon entrada y salida, o deja las dos sin hora</span>'; return; }
+  if (RRHH_HOR_SLOTS.indexOf(salida) <= RRHH_HOR_SLOTS.indexOf(entrada)) { el.innerHTML = '<span style="color:#dc3545">La salida debe ser después de la entrada</span>'; return; }
+  const total = rrhhHorHoras({ entrada, salida });
+  if (colacion >= total) { el.innerHTML = '<span style="color:#dc3545">La colación no puede durar igual o más que el turno</span>'; return; }
+  el.innerHTML = `<strong>${rrhhHorFmtH(total - colacion)} trabajadas</strong>` + (colacion ? ` (${rrhhHorFmtH(total)} menos ${rrhhHorFmtH(colacion)} de colación)` : '');
+}
+
+async function rrhhHorGuardar(modo) {
+  if (!rrhhHor.sel) return;
+  const { empId, fecha } = rrhhHor.sel;
+  const msg = document.getElementById('rrhh-hor-modal-msg');
+  let body;
+  if (modo === 'libre') body = { libre: true };
+  else if (modo === 'borrar') body = { borrar: true };
+  else {
+    const entrada = document.getElementById('rrhh-hor-entrada').value, salida = document.getElementById('rrhh-hor-salida').value;
+    body = { restaurantId: document.getElementById('rrhh-hor-mlocal').value };
+    if (entrada || salida) {
+      if (!entrada || !salida || RRHH_HOR_SLOTS.indexOf(salida) <= RRHH_HOR_SLOTS.indexOf(entrada)) { msg.innerHTML = '<span style="color:#dc3545">Revisa la entrada y la salida</span>'; return; }
+      const colacion = Number(document.getElementById('rrhh-hor-colacion').value);
+      if (colacion >= rrhhHorHoras({ entrada, salida })) { msg.innerHTML = '<span style="color:#dc3545">Revisa la colación</span>'; return; }
+      body.entrada = entrada; body.salida = salida; body.colacion = colacion;
+    }
+  }
+  msg.innerHTML = '<span style="color:#9ca3af">Guardando…</span>';
+  try { await rrhhHorEnviar(empId, fecha, body); rrhhHorCerrar(); rrhhHorRender(); }
+  catch (e) { msg.innerHTML = `<span style="color:#dc3545">${rrhhHorEsc(e.message)}</span>`; }
+}
+
+async function rrhhHorJornada(empId, jornada) {
+  const msg = document.getElementById('rrhh-hor-msg'), semana = rrhhHor.semana;
+  try {
+    const res = await apiFetch(`/api/rrhh/horarios/${semana}/jornada`, { method: 'PUT', body: JSON.stringify({ empId, jornada }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Error del servidor');
+    if (jornada) rrhhHor.jornadas[empId] = jornada; else delete rrhhHor.jornadas[empId];
+    rrhhHorRender();
+  } catch (e) { msg.innerHTML = `<span style="color:#dc3545">${rrhhHorEsc(e.message)}</span>`; }
+}
+
+async function rrhhHorCopiar() {
+  const semana = rrhhHor.semana, local = rrhhHor.local; if (!semana || !local) return;
+  if (!confirm('¿Copiar los turnos de la semana anterior de ' + rrhhHorLocalNombre(local) + '? Los otros locales no se tocan. Solo se llenan los días que están vacíos.')) return;
+  const msg = document.getElementById('rrhh-hor-msg');
+  msg.innerHTML = '<span style="color:#9ca3af">Copiando…</span>';
+  try {
+    const res = await apiFetch(`/api/rrhh/horarios/${semana}/copiar-anterior`, { method: 'POST', body: JSON.stringify({ restaurantId: local }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Error del servidor');
+    await rrhhHorLoad();
+    msg.innerHTML = `<span style="color:#16a34a">✓ ${data.copiados} turno(s) copiados</span>`;
+  } catch (e) { msg.innerHTML = `<span style="color:#dc3545">${rrhhHorEsc(e.message)}</span>`; }
 }
 
 // ── Liquidaciones ─────────────────────────────────────────────

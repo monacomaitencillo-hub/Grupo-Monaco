@@ -1428,7 +1428,11 @@ app.post('/api/cierres/sync-sheets', requireAuth, async (req, res) => {
 
     const restSnap = await db.collection('restaurants').get();
     const nameToId = {};
-    restSnap.docs.forEach(d => { nameToId[(d.data().name||'').toLowerCase().trim()] = { id: d.id, name: d.data().name }; });
+    restSnap.docs.forEach(d => {
+      // Incluye nombres anteriores (aliases) para que las planillas antiguas sigan calzando
+      (d.data().aliases || []).forEach(al => { nameToId[String(al).toLowerCase().trim()] = { id: d.id, name: d.data().name }; });
+      nameToId[(d.data().name||'').toLowerCase().trim()] = { id: d.id, name: d.data().name };
+    });
 
     const n0 = v => {
       if (v === undefined || v === '' || v === null) return 0;
@@ -1516,6 +1520,7 @@ app.post('/api/cierres/import-excel', requireAuth, upload.single('file'), async 
     const nameToId = {};
     restSnap.docs.forEach(d => {
       const name = (d.data().name || '').trim();
+      (d.data().aliases || []).forEach(al => { nameToId[String(al).toLowerCase().trim()] = { id: d.id, name }; });
       nameToId[name.toLowerCase()] = { id: d.id, name };
     });
 
@@ -3890,14 +3895,19 @@ app.patch('/api/vegeta/items/:restaurantId/:itemId/control', requireAuth, async 
 });
 
 // ── RRHH ──────────────────────────────────────────────────────
-app.get('/api/rrhh/employees', requireAuth, async (req, res) => {
+// Trabajadores y liquidaciones: solo superadmin (datos personales y sueldos).
+async function requireSuperadmin(req, res, next) {
+  try { if (await isAdmin(req.uid)) return next(); res.status(403).json({ error: 'Solo el superadministrador puede ver RRHH' }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+}
+app.get('/api/rrhh/employees', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     const snap = await db.collection('rrhh_employees').orderBy('createdAt','desc').get();
     res.json({ employees: snap.docs.map(d => ({ id: d.id, ...d.data() })) });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/rrhh/employees', requireAuth, async (req, res) => {
+app.post('/api/rrhh/employees', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     const data = { ...req.body, createdAt: new Date().toISOString(), createdBy: req.email };
     const ref = await db.collection('rrhh_employees').add(data);
@@ -3905,7 +3915,7 @@ app.post('/api/rrhh/employees', requireAuth, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.put('/api/rrhh/employees/:id', requireAuth, async (req, res) => {
+app.put('/api/rrhh/employees/:id', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     const data = { ...req.body, updatedAt: new Date().toISOString(), updatedBy: req.email };
     await db.collection('rrhh_employees').doc(req.params.id).set(data, { merge: true });
@@ -3913,21 +3923,21 @@ app.put('/api/rrhh/employees/:id', requireAuth, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/rrhh/employees/:id', requireAuth, async (req, res) => {
+app.delete('/api/rrhh/employees/:id', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     await db.collection('rrhh_employees').doc(req.params.id).delete();
     res.json({ ok: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get('/api/rrhh/liquidaciones', requireAuth, async (req, res) => {
+app.get('/api/rrhh/liquidaciones', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     const snap = await db.collection('rrhh_liquidaciones').orderBy('createdAt','desc').limit(200).get();
     res.json({ liquidaciones: snap.docs.map(d => ({ id: d.id, ...d.data() })) });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post('/api/rrhh/liquidaciones', requireAuth, async (req, res) => {
+app.post('/api/rrhh/liquidaciones', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     const data = { ...req.body, createdAt: new Date().toISOString(), createdBy: req.email };
     const ref = await db.collection('rrhh_liquidaciones').add(data);
@@ -3935,11 +3945,183 @@ app.post('/api/rrhh/liquidaciones', requireAuth, async (req, res) => {
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
-app.delete('/api/rrhh/liquidaciones/:id', requireAuth, async (req, res) => {
+app.delete('/api/rrhh/liquidaciones/:id', requireAuth, requireSuperadmin, async (req, res) => {
   try {
     await db.collection('rrhh_liquidaciones').doc(req.params.id).delete();
     res.json({ ok: true });
   } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── RRHH · HORARIOS (turnos por semana) ──────────────────────
+// Colección rrhh_horarios, un doc por semana: id = lunes de la semana (YYYY-MM-DD).
+// { semana, turnos: { [empId]: { [YYYY-MM-DD]: { restaurantId, entrada, salida, colacion } | { libre: true } } },
+//   jornadas: { [empId]: '5x2' | '6x1' }, updatedAt, updatedBy }
+// Acceso: ver horariosAcceso().
+const HORARIO_SLOTS = (() => {
+  const s = [];
+  for (let m = 11 * 60 + 30; m <= 23 * 60 + 30; m += 30) s.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+  for (let m = 0; m <= 2 * 60; m += 30) s.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+  return s;
+})();
+const HORARIO_JORNADAS = ['', '5x2', '6x1'];
+
+function horarioSemanaValida(semana) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(semana)) return false;
+  const d = new Date(semana + 'T12:00:00Z');
+  return !isNaN(d) && d.toISOString().slice(0, 10) === semana && d.getUTCDay() === 1;
+}
+function horarioDiasDeSemana(semana) {
+  const base = new Date(semana + 'T12:00:00Z');
+  return Array.from({ length: 7 }, (_, i) => new Date(base.getTime() + i * 86400000).toISOString().slice(0, 10));
+}
+// Acceso a Horarios: superadmin (todos los locales) o usuarios con el módulo "horarios",
+// que ven solo los locales marcados en Usuarios (restaurantIds), aunque su rol sea admin.
+async function horariosAcceso(uid) {
+  const doc = await db.collection('users').doc(uid).get();
+  if (!doc.exists) return null;
+  const u = doc.data();
+  const todos = u.role === 'superadmin';
+  if (!todos && !(u.modules || []).includes('horarios')) return null;
+  return { todos, restaurantIds: u.restaurantIds || [] };
+}
+async function requireHorarios(req, res, next) {
+  try {
+    const acc = await horariosAcceso(req.uid);
+    if (!acc) return res.status(403).json({ error: 'No tienes acceso a Horarios' });
+    req.horAcceso = acc; next();
+  } catch (e) { res.status(500).json({ error: e.message }); }
+}
+const horPuedeLocal = (acc, restaurantId) => acc.todos || acc.restaurantIds.includes(restaurantId);
+// Locales de un trabajador: el principal (restaurantId) más los adicionales (localesExtra), según su ficha
+const horLocalesEmp = e => [...new Set([e.restaurantId, ...(Array.isArray(e.localesExtra) ? e.localesExtra : [])].filter(Boolean))];
+const horPuedeEmp = (acc, e) => acc.todos || horLocalesEmp(e).some(id => horPuedeLocal(acc, id));
+
+// Lista mínima de trabajadores para armar turnos (sin sueldos ni datos personales)
+app.get('/api/rrhh/horarios-personal', requireAuth, requireHorarios, async (req, res) => {
+  try {
+    const [snap, restSnap] = await Promise.all([db.collection('rrhh_employees').get(), db.collection('restaurants').get()]);
+    // color: posición en la lista completa, para que cada local tenga el mismo color para todos
+    const locales = restSnap.docs.map((d, i) => ({ id: d.id, name: d.data().name || '', color: i })).filter(r => horPuedeLocal(req.horAcceso, r.id));
+    const personal = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(e => e.activo !== false && horPuedeEmp(req.horAcceso, e))
+      .map(e => ({ id: e.id, nombre: e.nombre || '', cargo: e.cargo || '', locales: horLocalesEmp(e).filter(id => horPuedeLocal(req.horAcceso, id)), variosLocales: horLocalesEmp(e).length > 1 }));
+    res.json({ personal, locales });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/rrhh/horarios/:semana', requireAuth, requireHorarios, async (req, res) => {
+  try {
+    const { semana } = req.params;
+    if (!horarioSemanaValida(semana)) return res.status(400).json({ error: 'Semana inválida (debe ser un lunes YYYY-MM-DD)' });
+    const doc = await db.collection('rrhh_horarios').doc(semana).get();
+    const data = doc.exists ? doc.data() : {};
+    let turnos = data.turnos || {}, jornadas = data.jornadas || {};
+    if (!req.horAcceso.todos) {
+      const snap = await db.collection('rrhh_employees').get();
+      const ok = new Set(snap.docs.filter(d => horPuedeEmp(req.horAcceso, d.data())).map(d => d.id));
+      turnos = Object.fromEntries(Object.entries(turnos).filter(([k]) => ok.has(k)));
+      jornadas = Object.fromEntries(Object.entries(jornadas).filter(([k]) => ok.has(k)));
+    }
+    res.json({ semana, turnos, jornadas, slots: HORARIO_SLOTS });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/rrhh/horarios/:semana/turno', requireAuth, requireHorarios, async (req, res) => {
+  try {
+    const { semana } = req.params;
+    if (!horarioSemanaValida(semana)) return res.status(400).json({ error: 'Semana inválida' });
+    const { empId, fecha, restaurantId, entrada, salida, colacion, libre, borrar } = req.body || {};
+    if (!empId || typeof empId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(empId)) return res.status(400).json({ error: 'Trabajador inválido' });
+    if (!horarioDiasDeSemana(semana).includes(fecha)) return res.status(400).json({ error: 'La fecha no pertenece a esa semana' });
+    const emp = await db.collection('rrhh_employees').doc(empId).get();
+    if (!emp.exists) return res.status(404).json({ error: 'Trabajador no encontrado' });
+    if (!horPuedeEmp(req.horAcceso, emp.data())) return res.status(403).json({ error: 'Ese trabajador es de un local al que no tienes acceso' });
+
+    // Un turno puesto en un local ajeno no se puede pisar ni borrar
+    const semDoc = await db.collection('rrhh_horarios').doc(semana).get();
+    const actual = semDoc.exists ? semDoc.data().turnos?.[empId]?.[fecha] : null;
+    if (actual?.restaurantId && !horPuedeLocal(req.horAcceso, actual.restaurantId)) return res.status(403).json({ error: 'Ese día ya tiene turno en otro local' });
+
+    let valor;
+    if (borrar) valor = admin.firestore.FieldValue.delete();
+    else if (libre) valor = { libre: true };
+    else {
+      if (!restaurantId || typeof restaurantId !== 'string') return res.status(400).json({ error: 'Falta el local del turno' });
+      if (!horPuedeLocal(req.horAcceso, restaurantId)) return res.status(403).json({ error: 'No tienes acceso a ese local' });
+      if (!horLocalesEmp(emp.data()).includes(restaurantId)) return res.status(400).json({ error: 'El trabajador no tiene ese local en su ficha' });
+      valor = { restaurantId };
+      if (entrada || salida) {
+        if (!HORARIO_SLOTS.includes(entrada) || !HORARIO_SLOTS.includes(salida)) return res.status(400).json({ error: 'Horario fuera del rango 11:30 – 02:00' });
+        if (HORARIO_SLOTS.indexOf(salida) <= HORARIO_SLOTS.indexOf(entrada)) return res.status(400).json({ error: 'La salida debe ser después de la entrada' });
+        // Colación en horas (no cuenta como trabajada)
+        const col = colacion ?? 0;
+        if (![0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].includes(col)) return res.status(400).json({ error: 'Colación inválida' });
+        if (col >= (HORARIO_SLOTS.indexOf(salida) - HORARIO_SLOTS.indexOf(entrada)) / 2) return res.status(400).json({ error: 'La colación no puede durar igual o más que el turno' });
+        valor.entrada = entrada; valor.salida = salida; valor.colacion = col;
+      }
+    }
+    const ref = db.collection('rrhh_horarios').doc(semana);
+    await ref.set({ semana }, { merge: true });
+    await ref.update(new admin.firestore.FieldPath('turnos', empId, fecha), valor, 'updatedAt', admin.firestore.FieldValue.serverTimestamp(), 'updatedBy', req.email || req.uid);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Copia la semana anterior a esta semana para los trabajadores de un local, solo en los días vacíos.
+app.post('/api/rrhh/horarios/:semana/copiar-anterior', requireAuth, requireHorarios, async (req, res) => {
+  try {
+    const { semana } = req.params;
+    if (!horarioSemanaValida(semana)) return res.status(400).json({ error: 'Semana inválida' });
+    const { restaurantId } = req.body || {};
+    if (!restaurantId || typeof restaurantId !== 'string') return res.status(400).json({ error: 'Falta el local' });
+    if (!horPuedeLocal(req.horAcceso, restaurantId)) return res.status(403).json({ error: 'No tienes acceso a ese local' });
+    const anterior = new Date(new Date(semana + 'T12:00:00Z').getTime() - 7 * 86400000).toISOString().slice(0, 10);
+    const [prevDoc, curDoc, empSnap] = await Promise.all([
+      db.collection('rrhh_horarios').doc(anterior).get(),
+      db.collection('rrhh_horarios').doc(semana).get(),
+      db.collection('rrhh_employees').get(),
+    ]);
+    if (!prevDoc.exists) return res.json({ ok: true, copiados: 0 });
+    const ok = new Set(empSnap.docs.filter(d => d.data().activo !== false && horLocalesEmp(d.data()).includes(restaurantId)).map(d => d.id));
+    const prev = prevDoc.data(), cur = curDoc.exists ? curDoc.data() : {};
+    const args = []; let copiados = 0;
+    for (const [empId, dias] of Object.entries(prev.turnos || {})) {
+      if (!ok.has(empId)) continue;
+      for (const [fecha, t] of Object.entries(dias || {})) {
+        if (t && t.restaurantId && t.restaurantId !== restaurantId) continue;
+        const nueva = new Date(new Date(fecha + 'T12:00:00Z').getTime() + 7 * 86400000).toISOString().slice(0, 10);
+        if (cur.turnos?.[empId]?.[nueva]) continue;
+        args.push(new admin.firestore.FieldPath('turnos', empId, nueva), t); copiados++;
+      }
+    }
+    for (const [empId, j] of Object.entries(prev.jornadas || {})) {
+      if (ok.has(empId) && !cur.jornadas?.[empId]) args.push(new admin.firestore.FieldPath('jornadas', empId), j);
+    }
+    if (args.length) {
+      const ref = db.collection('rrhh_horarios').doc(semana);
+      await ref.set({ semana }, { merge: true });
+      await ref.update(...args, 'updatedAt', admin.firestore.FieldValue.serverTimestamp(), 'updatedBy', req.email || req.uid);
+    }
+    res.json({ ok: true, copiados });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/rrhh/horarios/:semana/jornada', requireAuth, requireHorarios, async (req, res) => {
+  try {
+    const { semana } = req.params;
+    if (!horarioSemanaValida(semana)) return res.status(400).json({ error: 'Semana inválida' });
+    const { empId, jornada } = req.body || {};
+    if (!empId || typeof empId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(empId)) return res.status(400).json({ error: 'Trabajador inválido' });
+    if (!HORARIO_JORNADAS.includes(jornada || '')) return res.status(400).json({ error: 'Jornada inválida' });
+    const emp = await db.collection('rrhh_employees').doc(empId).get();
+    if (!emp.exists) return res.status(404).json({ error: 'Trabajador no encontrado' });
+    if (!horPuedeEmp(req.horAcceso, emp.data())) return res.status(403).json({ error: 'Ese trabajador es de un local al que no tienes acceso' });
+    const ref = db.collection('rrhh_horarios').doc(semana);
+    const path = new admin.firestore.FieldPath('jornadas', empId);
+    await ref.set({ semana }, { merge: true });
+    await ref.update(path, jornada ? jornada : admin.firestore.FieldValue.delete(), 'updatedAt', admin.firestore.FieldValue.serverTimestamp(), 'updatedBy', req.email || req.uid);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // ── CONTROL ING vs INVENTARIO ─────────────────────────────────────────────────
@@ -4412,6 +4594,57 @@ function createMcpServer() {
     }
   );
 
+
+  server.tool(
+    'get_reuniones',
+    'Devuelve las notas del módulo Reuniones (secciones y páginas) como texto. Por defecto trae solo las páginas editadas en los últimos 14 días. Filtrable por sección y por texto. Solo lectura.',
+    {
+      seccion: z.string().optional().describe('Nombre (o parte) de la sección, ej: "equipo" (opcional)'),
+      dias: z.number().optional().describe('Solo páginas creadas o editadas en los últimos N días (default 14; 0 = todas)'),
+      buscar: z.string().optional().describe('Texto a buscar en el título o contenido (opcional)'),
+    },
+    async ({ seccion, dias, buscar }) => {
+      const toDate = t => (t && typeof t.toDate === 'function') ? t.toDate() : (t?._seconds ? new Date(t._seconds * 1000) : null);
+      const fmt = d => d ? d.toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' }) : null;
+      const htmlToText = html => String(html || '')
+        .replace(/<\s*br\s*\/?>/gi, '\n')
+        .replace(/<\s*li[^>]*>/gi, '\n• ')
+        .replace(/<\/\s*(p|div|h[1-6]|li|ul|ol)\s*>/gi, '\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+        .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+      const [secSnap, pageSnap] = await Promise.all([db.collection('reuniones_sections').get(), db.collection('reuniones_pages').get()]);
+      let sections = secSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (seccion) { const q = seccion.toLowerCase(); sections = sections.filter(s => (s.name || '').toLowerCase().includes(q)); }
+      const secById = Object.fromEntries(sections.map(s => [s.id, s]));
+
+      const nDias = dias === undefined ? 14 : dias;
+      const desde = nDias > 0 ? Date.now() - nDias * 86400000 : 0;
+      const q = buscar ? buscar.toLowerCase() : null;
+
+      const paginas = pageSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+        .filter(p => secById[p.sectionId])
+        .map(p => {
+          const creada = toDate(p.createdAt), editada = toDate(p.updatedAt) || creada;
+          return { p, creada, editada, texto: htmlToText(p.content) };
+        })
+        .filter(x => !desde || (x.editada && x.editada.getTime() >= desde))
+        .filter(x => !q || (x.p.name || '').toLowerCase().includes(q) || x.texto.toLowerCase().includes(q))
+        .sort((a, b) => (b.editada?.getTime() || 0) - (a.editada?.getTime() || 0))
+        .slice(0, 50)
+        .map(x => ({
+          seccion: secById[x.p.sectionId].name,
+          titulo: x.p.name,
+          creada: fmt(x.creada),
+          editada: fmt(x.editada),
+          contenido: x.texto.length > 6000 ? x.texto.slice(0, 6000) + '…[recortado]' : x.texto,
+        }));
+
+      const result = { secciones: sections.map(s => s.name).sort((a, b) => a.localeCompare(b, 'es')), filtro: { seccion: seccion || null, dias: nDias, buscar: buscar || null }, paginas };
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
+  );
   return server;
 }
 
