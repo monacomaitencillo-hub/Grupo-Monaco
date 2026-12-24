@@ -3053,6 +3053,132 @@ app.get('/api/receta-detalle', requireAuth, async (req, res) => {
   }
 });
 
+// ── Márgenes: historial de margen por receta ─────────────
+// Solo lectura. Reconstruye el costo de cada mes con product_price_history (último precio registrado ≤ mes).
+// Usa la receta y el precio de venta ACTUALES. La usan la pantalla de Márgenes y el MCP.
+async function historialMargen({ recipeId, nombre, restaurantId, desde, hasta } = {}) {
+  const errorDe = msg => { const e = new Error(msg); e.status = 400; return e; };
+  // Meses como número correlativo, para no depender de la zona horaria
+  const aNum = m => {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) throw errorDe('Los meses deben tener formato AAAA-MM');
+    return Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1;
+  };
+  const aMes = n => `${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, '0')}`;
+  const fin = aNum(hasta || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }).slice(0, 7));
+  const ini = desde ? aNum(desde) : fin - 11;
+  if (ini > fin) throw errorDe('"desde" no puede ser posterior a "hasta"');
+  if (fin - ini >= 36) throw errorDe('El rango máximo es de 36 meses');
+  const meses = Array.from({ length: fin - ini + 1 }, (_, i) => aMes(ini + i));
+
+  const [rSnap, pSnap, iSnap, priceSnap, restSnap] = await Promise.all([
+    db.collection('recipes').get(),
+    db.collection('preparations').get(),
+    db.collection('products').get(),
+    db.collection('product_price_history').get(),
+    db.collection('restaurants').get()
+  ]);
+
+  const hist = {}; // productId → [{ mes, precio }] ascendente
+  priceSnap.docs.forEach(d => {
+    const { productId, mes, precio } = d.data();
+    if (!productId || !mes || precio == null) return;
+    (hist[productId] ||= []).push({ mes, precio: Number(precio) || 0 });
+  });
+  Object.values(hist).forEach(a => a.sort((x, y) => x.mes.localeCompare(y.mes)));
+
+  const indexar = docs => {
+    const porId = new Map(), porNombre = new Map();
+    docs.forEach(d => {
+      const o = { id: d.id, ...d.data() };
+      porId.set(d.id, o);
+      if (o.name && !porNombre.has(o.name)) porNombre.set(o.name, o);
+    });
+    return (id, name) => porId.get(id) || porNombre.get(name);
+  };
+  const buscarInsumo = indexar(iSnap.docs);
+  const buscarPrep   = indexar(pSnap.docs);
+  const restMap = Object.fromEntries(restSnap.docs.map(d => [d.id, d.data().name]));
+
+  function precioEnMes(prod, mes, faltantes) {
+    const a = hist[prod.id];
+    if (!a) { faltantes.add(prod.name || prod.id); return Number(prod.costPerUnit) || 0; }
+    let v = null;
+    for (const e of a) { if (e.mes > mes) break; v = e.precio; }
+    if (v === null) { faltantes.add(prod.name || prod.id); v = a[0].precio; }
+    return v;
+  }
+
+  // Misma lógica que calcPrepCost / calcRecipeCost de la pantalla de Márgenes, con el precio de cada mes
+  function costoEnMes(obj, mes, faltantes, nivel = 0) {
+    if (!obj || nivel > 10) return 0;
+    const items = (obj.ingredients || []).filter(i => i.quantity > 0);
+    let cost = 0;
+    for (const item of items) {
+      if (item.type === 'preparation') {
+        const prep = buscarPrep(item.preparationId, item.name);
+        if (!prep) faltantes.add(item.name || 'Preparación eliminada');
+        cost += costoEnMes(prep, mes, faltantes, nivel + 1) * item.quantity;
+      } else {
+        const prod = buscarInsumo(item.productId, item.name);
+        if (!prod) faltantes.add(item.name || 'Insumo eliminado');
+        else cost += precioEnMes(prod, mes, faltantes) * item.quantity;
+      }
+    }
+    if (obj.esPromedio && items.length > 1) cost /= items.length;
+    if (obj.rendimientoAgua > 0) cost /= (1 + obj.rendimientoAgua / 100);
+    if (obj.rendimientoAire > 0) cost /= (1 + obj.rendimientoAire / 100);
+    if (obj.merma > 0 && obj.merma < 100) cost /= (1 - obj.merma / 100);
+    return obj.porciones > 1 ? cost / obj.porciones : cost;
+  }
+
+  const localesDe = r => (r.restaurantIds?.length ? r.restaurantIds : [r.restaurantId]).filter(Boolean);
+  const redondear = n => Math.round(n * 10) / 10;
+  let recipes = rSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+  if (recipeId)     recipes = recipes.filter(r => r.id === recipeId);
+  if (nombre)       recipes = recipes.filter(r => (r.name || '').toLowerCase().includes(nombre.toLowerCase()));
+  if (restaurantId) recipes = recipes.filter(r => localesDe(r).includes(restaurantId));
+
+  const recetas = recipes.map(r => {
+    const conPrecios = Object.values(r.sellingPrices || {}).some(v => v > 0);
+    const locales = localesDe(r).filter(id => !restaurantId || id === restaurantId);
+    const serie = meses.map(mes => {
+      const faltantes = new Set();
+      const costo = costoEnMes(r, mes, faltantes);
+      return {
+        mes, costo: Math.round(costo),
+        locales: locales.map(id => {
+          const precioVenta = Number(conPrecios ? r.sellingPrices[id] : r.sellingPrice) || 0;
+          const neto = precioVenta / 1.19;
+          return {
+            restaurantId: id, restaurante: restMap[id] || id, precioVenta,
+            margenPct: neto > 0 ? redondear((neto - costo) / neto * 100) : null,
+            costoPct:  neto > 0 ? redondear(costo / neto * 100) : null
+          };
+        }),
+        insumosSinPrecioEnMes: [...faltantes]
+      };
+    });
+    const c0 = serie[0].costo, cN = serie[serie.length - 1].costo;
+    return { recipeId: r.id, nombre: r.name, categoria: r.category || r.categoria || null, variacionCostoPct: c0 > 0 ? redondear((cN - c0) / c0 * 100) : null, serie };
+  });
+  recetas.sort((a, b) => Math.abs(b.variacionCostoPct || 0) - Math.abs(a.variacionCostoPct || 0));
+  return { desde: meses[0], hasta: meses[meses.length - 1], meses, recetas };
+}
+
+// GET /api/recipes/margin-history?desde=AAAA-MM&hasta=AAAA-MM[&recipeId=][&restaurantId=]
+app.get('/api/recipes/margin-history', requireAuth, async (req, res) => {
+  try {
+    // Los compradores del portal también tienen token válido: aquí solo entran usuarios del admin
+    const user = await db.collection('users').doc(req.uid).get();
+    if (!user.exists) return res.status(403).json({ error: 'Sin permisos' });
+    const { recipeId, restaurantId, desde, hasta } = req.query;
+    res.json(await historialMargen({ recipeId, restaurantId, desde, hasta }));
+  } catch (e) {
+    if (!e.status) console.error('margin-history error:', e);
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+
 // GET /api/recetas-margenes — returns { nombre → { margen, costo, sellingPrices } } for all recipes
 app.get('/api/recetas-margenes', requireAuth, async (req, res) => {
   try {
@@ -4675,6 +4801,40 @@ function createMcpServer() {
       });
       const variacion = anterior && anterior.precio > 0 ? Math.round((r.precio / anterior.precio - 1) * 1000) / 10 : null;
       return out({ ok: true, insumo: p.name, unidad: p.unit, mes: r.mes, costoUnitarioNeto: r.precio, anterior: anterior ? { mes: anterior.mes, costoUnitarioNeto: anterior.precio } : null, variacionPct: variacion, fleteNetoUnitario: datos.fleteNeto, ...(referencia ? {} : { aviso: 'Primer precio de este insumo: no hay referencia para comparar.' }) });
+    }
+  );
+
+  server.tool(
+    'get_historial_margen',
+    'Historial mes a mes del costo y margen de las recetas, reconstruido con el historial de precios de insumos. Solo lectura. Usa la receta y el precio de venta ACTUALES: no refleja cambios pasados de gramaje ni de precio de venta. Con recipeId o nombre entrega el detalle por mes; sin ellos, un resumen primer mes vs último mes de todas las recetas, ordenado por cuánto cayó el margen. "insumosSinPrecioEnMes" lista insumos sin precio registrado hasta ese mes: ahí la variación es menos confiable.',
+    {
+      recipeId:     z.string().optional().describe('Id de la receta (opcional).'),
+      nombre:       z.string().optional().describe('Nombre o parte del nombre de la receta (opcional). Ej: "Pizza Margarita"'),
+      restaurantId: z.string().optional().describe('Id del local (opcional, de get_restaurantes).'),
+      desde:        z.string().optional().describe('Primer mes, AAAA-MM. Por defecto, 11 meses antes de "hasta".'),
+      hasta:        z.string().optional().describe('Último mes, AAAA-MM. Por defecto, el mes actual.'),
+      limite:       z.number().int().min(1).max(1000).optional().describe('Solo para el resumen: cuántas filas entregar (50 por defecto). Conviene filtrar por restaurantId.'),
+    },
+    async (args) => {
+      const out = obj => ({ content: [{ type: 'text', text: JSON.stringify(obj) }] });
+      try {
+        const h = await historialMargen(args);
+        const nota = 'Calculado con la receta y el precio de venta actuales.';
+        if (args.recipeId || args.nombre) return out({ ...h, nota });
+        const filas = h.recetas.flatMap(r => {
+          const a = r.serie[0], z = r.serie[r.serie.length - 1];
+          return z.locales.map((l, i) => ({
+            recipeId: r.recipeId, nombre: r.nombre, local: l.restaurante, precioVenta: l.precioVenta,
+            costoInicial: a.costo, costoFinal: z.costo, variacionCostoPct: r.variacionCostoPct,
+            margenInicialPct: a.locales[i].margenPct, margenFinalPct: l.margenPct,
+            cambioMargenPuntos: l.margenPct === null ? null : Math.round((l.margenPct - a.locales[i].margenPct) * 10) / 10,
+            insumosSinPrecioAlInicio: a.insumosSinPrecioEnMes.length,
+          }));
+        }).sort((x, y) => (x.cambioMargenPuntos ?? Infinity) - (y.cambioMargenPuntos ?? Infinity));
+        return out({ desde: h.desde, hasta: h.hasta, nota, totalFilas: filas.length, recetas: filas.slice(0, args.limite || 50) });
+      } catch (e) {
+        return out({ error: e.message });
+      }
     }
   );
 
