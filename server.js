@@ -629,15 +629,15 @@ const ILA_RATES = {
   sin_impuesto:    0
 };
 
-app.post('/api/inv/products/:id/prices', requireAuth, async (req, res) => {
-  if (!await isEditor(req.uid)) return res.status(403).json({ error: 'Sin permisos' });
-  const { mes, precio, precioBruto, precioNeto, descuento, cantidadCompra, unidadCompra, tipoImpuesto, fleteNeto, capacidadCC, unidadesPorEnvase } = req.body;
-  if (!mes) return res.status(400).json({ error: 'Faltan campos' });
+// Guarda un precio en el historial del insumo (lo usan la pantalla de Ingredientes y el MCP del Gerente de Compras)
+async function guardarPrecioInsumo(productId, body) {
+  const { mes, precio, precioBruto, precioNeto, descuento, cantidadCompra, unidadCompra, tipoImpuesto, fleteNeto, capacidadCC, unidadesPorEnvase, extra } = body;
+  if (!mes) { const e = new Error('Faltan campos'); e.status = 400; throw e; }
 
   // Si viene el flujo detallado, calcular costo unitario
   let costoUnitario;
   const envase = (unidadesPorEnvase != null && Number(unidadesPorEnvase) > 0) ? Number(unidadesPorEnvase) : 1;
-  let entry = { productId: req.params.id, mes, unidadesPorEnvase: envase };
+  let entry = { productId, mes, unidadesPorEnvase: envase };
 
   if (precioNeto != null) {
     // Flujo nuevo: usuario ingresa precio neto → calculamos bruto
@@ -694,12 +694,14 @@ app.post('/api/inv/products/:id/prices', requireAuth, async (req, res) => {
     costoUnitario = Number(precio);
     entry.precio = costoUnitario;
   } else {
-    return res.status(400).json({ error: 'Faltan campos' });
+    const e = new Error('Faltan campos'); e.status = 400; throw e;
   }
+
+  if (extra && typeof extra === 'object') entry = { ...entry, ...extra };
 
   // Upsert: if same productId+mes exists, overwrite
   const existing = await db.collection('product_price_history')
-    .where('productId', '==', req.params.id)
+    .where('productId', '==', productId)
     .where('mes', '==', mes)
     .get();
   let entryId;
@@ -712,18 +714,28 @@ app.post('/api/inv/products/:id/prices', requireAuth, async (req, res) => {
   }
 
   // Actualizar costPerUnit en el producto si el mes es igual o más reciente (solo si es un producto real)
-  const prodSnap = await db.collection('products').doc(req.params.id).get();
+  const prodSnap = await db.collection('products').doc(productId).get();
   if (prodSnap.exists) {
     const currentMonth = prodSnap.data().lastPriceMonth || '';
     if (entry.mes >= currentMonth) {
-      await db.collection('products').doc(req.params.id).update({
+      await db.collection('products').doc(productId).update({
         costPerUnit:    entry.precio,
         lastPriceMonth: entry.mes
       });
     }
   }
 
-  res.json({ id: entryId, precio: entry.precio });
+  return { id: entryId, precio: entry.precio, mes: entry.mes };
+}
+
+app.post('/api/inv/products/:id/prices', requireAuth, async (req, res) => {
+  if (!await isEditor(req.uid)) return res.status(403).json({ error: 'Sin permisos' });
+  try {
+    const r = await guardarPrecioInsumo(req.params.id, { ...req.body, extra: { fuente: 'manual' } });
+    res.json({ id: r.id, precio: r.precio });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
 });
 
 app.delete('/api/inv/products/:id/prices/:entryId', requireAuth, async (req, res) => {
@@ -4543,6 +4555,7 @@ function createMcpServer() {
           locales:      (data.restaurantIds || []).map(id => restNames[id]).filter(Boolean),
           categoria:    data.category || null,
           actualizado:  latestDateMap[d.id] || null,
+          tipoImpuesto: data.tipoImpuesto || null,
         };
       });
 
@@ -4558,7 +4571,8 @@ function createMcpServer() {
 
       // Limpiar campos nulls para respuesta limpia
       const result = items.map(i => {
-        const out = { nombre: i.nombre, unidad: i.unidad, costoNeto: i.costoNeto };
+        const out = { id: i.id, nombre: i.nombre, unidad: i.unidad, costoNeto: i.costoNeto };
+        if (i.tipoImpuesto) out.tipoImpuesto = i.tipoImpuesto;
         if (i.factor)     out.factorConversion = i.factor;
         if (i.proveedor)  out.proveedor = i.proveedor;
         if (i.locales?.length) out.locales = i.locales;
@@ -4568,6 +4582,99 @@ function createMcpServer() {
       });
 
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    'get_historial_precios',
+    'Devuelve el historial de precios de un insumo (más reciente primero): mes, costo unitario neto, precio neto de compra, cantidad, proveedor y factura. Úsalo antes de registrar un precio para ver el último cargado.',
+    {
+      insumoId: z.string().optional().describe('Id del insumo (campo id de get_insumos). Preferido.'),
+      nombre:   z.string().optional().describe('Nombre exacto del insumo, si no tienes el id.'),
+    },
+    async ({ insumoId, nombre }) => {
+      let id = insumoId;
+      if (!id && nombre) {
+        const snap = await db.collection('products').where('name', '==', nombre).get();
+        if (snap.empty) return { content: [{ type: 'text', text: JSON.stringify({ error: 'No existe un insumo con ese nombre exacto. Búscalo con get_insumos.' }) }] };
+        id = snap.docs[0].id;
+      }
+      if (!id) return { content: [{ type: 'text', text: JSON.stringify({ error: 'Falta insumoId o nombre' }) }] };
+      const prod = await db.collection('products').doc(id).get();
+      if (!prod.exists) return { content: [{ type: 'text', text: JSON.stringify({ error: 'Insumo no encontrado' }) }] };
+      const snap = await db.collection('product_price_history').where('productId', '==', id).get();
+      const historial = snap.docs.map(d => d.data())
+        .sort((a, b) => String(b.mes).localeCompare(String(a.mes)))
+        .map(h => ({ mes: h.mes, costoUnitarioNeto: h.precio, precioNetoCompra: h.precioNeto ?? null, cantidadCompra: h.cantidadCompra ?? null, unidadCompra: h.unidadCompra || null, fleteNetoUnitario: h.fleteNeto || 0, proveedor: h.proveedor || null, factura: h.factura || null, fechaFactura: h.fechaFactura || null, fuente: h.fuente || null }));
+      const p = prod.data();
+      return { content: [{ type: 'text', text: JSON.stringify({ id, nombre: p.name, unidad: p.unit, tipoImpuesto: p.tipoImpuesto || 'alimento', capacidadCC: p.capacidadCC || null, cantidadSeIngresaEn: p.capacidadCC > 0 ? 'botellas' : p.unit, historial }, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    'registrar_precio',
+    'Registra el precio de compra de un insumo según una factura (lo usa el Gerente de Compras). Guarda en el historial del insumo el mes de la factura y actualiza su costo. Montos NETOS (sin IVA). costoUnitario = (precioNetoTotal − descuento + impuesto adicional) ÷ cantidad, en la unidad del insumo (kg, L o unidad). Suma el flete por unidad (si no se indica, usa el último registrado). NO guarda, y responde requiereConfirmacion, si el costo varía más de 40% o si reemplazaría un precio ingresado a mano: en esos casos muestra al usuario el valor actual y el nuevo, y confirma solo con su OK explícito. Si ya hay un precio del mismo mes con una factura de fecha posterior, no lo pisa.',
+    {
+      insumoId:       z.string().describe('Id del insumo (campo id de get_insumos).'),
+      fechaFactura:   z.string().describe('Fecha de la factura, formato AAAA-MM-DD. El mes del historial sale de aquí.'),
+      precioNetoTotal: z.number().describe('Monto neto de la línea de la factura para este insumo (sin IVA, después de descuentos de la línea si ya vienen aplicados).'),
+      cantidad:       z.number().describe('Cantidad comprada expresada en la UNIDAD DEL INSUMO (ej. 20.02 si el insumo es en kg y se compraron 20,02 kg; 6 si es por unidad y vinieron 6). Convierte cajas, bolsas o gramos antes. EXCEPCIÓN: si get_historial_precios indica cantidadSeIngresaEn "botellas", va el número de botellas, no los cc.'),
+      unidadCompra:   z.string().optional().describe('Cómo venía en la factura, solo informativo (ej. "caja 6 barras 3,5 kg").'),
+      descuentoPct:   z.number().optional().describe('Descuento % si la factura lo trae aparte (0 por defecto).'),
+      tipoImpuesto:   z.enum(['alimento','carne','cerveza','vino_licor','beb_azucarada','beb_sin_azucar','harina','sin_impuesto']).optional().describe('Si se omite, se usa el del insumo.'),
+      fleteNetoUnitario: z.number().min(0).optional().describe('Flete neto por unidad (por botella en licores). Si se omite, se usa el último registrado del insumo; 0 = sin flete.'),
+      confirmarVariacion: z.boolean().optional().describe('true SOLO si el usuario ya aprobó esta variación mayor a 40%.'),
+      reemplazarManual: z.boolean().optional().describe('true SOLO si el usuario ya aprobó reemplazar el precio ingresado a mano.'),
+      proveedor:      z.string().optional().describe('Razón social o nombre del proveedor.'),
+      factura:        z.string().optional().describe('Número de factura.'),
+    },
+    async ({ insumoId, fechaFactura, precioNetoTotal, cantidad, unidadCompra, descuentoPct, tipoImpuesto, fleteNetoUnitario, confirmarVariacion, reemplazarManual, proveedor, factura }) => {
+      const out = obj => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaFactura || '')) return out({ ok: false, error: 'fechaFactura debe ser AAAA-MM-DD' });
+      if (!(precioNetoTotal > 0) || !(cantidad > 0)) return out({ ok: false, error: 'precioNetoTotal y cantidad deben ser mayores que 0' });
+      const prod = await db.collection('products').doc(insumoId).get();
+      if (!prod.exists) return out({ ok: false, error: 'Insumo no encontrado. Usa el id de get_insumos.' });
+      const p = prod.data();
+      const mes = fechaFactura.slice(0, 7);
+      const previo = await db.collection('product_price_history').where('productId', '==', insumoId).get();
+      const hist = previo.docs.map(d => d.data()).sort((a, b) => String(b.mes).localeCompare(String(a.mes)));
+      const delMes = hist.filter(h => h.mes === mes);
+      const posterior = delMes.find(h => h.fechaFactura && h.fechaFactura > fechaFactura);
+      if (posterior) {
+        return out({ ok: false, omitido: true, motivo: `Ya hay un precio de ${mes} con una factura posterior (${posterior.fechaFactura}).`, costoActual: posterior.precio });
+      }
+      const anterior = hist.find(h => h.mes < mes) || null;
+      const base = delMes[0] || anterior || hist[hist.length - 1] || null;
+
+      const datos = {
+        mes, precioNeto: precioNetoTotal, cantidadCompra: cantidad, unidadCompra: unidadCompra || '',
+        descuento: descuentoPct || 0, tipoImpuesto: tipoImpuesto || p.tipoImpuesto || base?.tipoImpuesto || 'alimento',
+        fleteNeto: fleteNetoUnitario ?? base?.fleteNeto ?? 0,
+        capacidadCC: Number(p.capacidadCC) || 0,
+        unidadesPorEnvase: base?.unidadesPorEnvase || 1,
+      };
+      // Mismo cálculo que guardarPrecioInsumo, para revisar antes de guardar
+      const neto = precioNetoTotal * (1 - Math.max(0, Math.min(100, datos.descuento)) / 100);
+      const porUnidad = neto * (1 + (ILA_RATES[datos.tipoImpuesto] || 0)) / cantidad + datos.fleteNeto;
+      const costoNuevo = Math.round((datos.capacidadCC > 0 ? porUnidad / datos.capacidadCC : porUnidad) * 100) / 100;
+
+      const referencia = [delMes[0]?.precio, anterior?.precio, base?.precio, p.costPerUnit].map(Number).find(n => n > 0) || null;
+      const cambio = referencia ? Math.round((costoNuevo / referencia - 1) * 1000) / 10 : null;
+      const pendientes = [];
+      if (cambio !== null && Math.abs(cambio) > 40 && !confirmarVariacion) pendientes.push({ confirmarCon: 'confirmarVariacion', motivo: `El costo varía ${cambio}% (límite 40%). Revisa que la cantidad y la unidad estén bien.` });
+      if (delMes.some(h => !h.fechaFactura || h.fuente === 'manual') && !reemplazarManual) pendientes.push({ confirmarCon: 'reemplazarManual', motivo: `Ya hay un precio de ${mes} ingresado a mano.` });
+      if (pendientes.length) {
+        return out({ ok: false, requiereConfirmacion: true, insumo: p.name, unidad: p.unit, costoActual: referencia, costoNuevo, variacionPct: cambio, fleteNetoUnitario: datos.fleteNeto, pendientes });
+      }
+
+      // Lo reemplazado queda guardado dentro del mismo registro, para poder deshacerlo
+      const reemplazados = delMes.flatMap(({ reemplazados: previos, ...h }) => [...(previos || []), h]);
+      const r = await guardarPrecioInsumo(insumoId, {
+        ...datos,
+        extra: { proveedor: proveedor || null, factura: factura || null, fechaFactura, fuente: 'Gerente de Compras (MCP)', ...(reemplazados.length ? { reemplazados } : {}) },
+      });
+      const variacion = anterior && anterior.precio > 0 ? Math.round((r.precio / anterior.precio - 1) * 1000) / 10 : null;
+      return out({ ok: true, insumo: p.name, unidad: p.unit, mes: r.mes, costoUnitarioNeto: r.precio, anterior: anterior ? { mes: anterior.mes, costoUnitarioNeto: anterior.precio } : null, variacionPct: variacion, fleteNetoUnitario: datos.fleteNeto, ...(referencia ? {} : { aviso: 'Primer precio de este insumo: no hay referencia para comparar.' }) });
     }
   );
 
